@@ -341,6 +341,47 @@ else
     fi
 fi
 
+# T84: Debian auto-reboot — the preseed directive must be present as a
+# standalone uncommented line (not inside a backslash-continued value).
+# Without it, finish-install's 20final-message shows the "Installation
+# complete" note and waits, so a headless install stalls at the main menu
+# instead of rebooting (seen in retest 3, 2026-12-06: finish-install
+# succeeded but the installer sat at the menu for over an hour).
+if grep -q '^d-i finish-install/reboot_in_progress note$' "$SCRIPT_DIR/conf/debian.cfg"; then
+    ok "T84 debian.cfg has standalone auto-reboot preseed (finish-install/reboot_in_progress)"
+else
+    bad "T84 debian.cfg has standalone auto-reboot preseed (finish-install/reboot_in_progress)"
+fi
+# T85: debconf actually loads the auto-reboot directive (the question is set
+# and marked seen, so 20final-message skips the final note and 99reboot
+# reboots). Prefer the real debconf-set-selections -v output when available;
+# otherwise verify the directive line is a standalone preseed entry (the
+# previous line does not end with a backslash, so it is not a continuation
+# of a multi-line value).
+_dss_rb=0
+if command -v debconf-set-selections >/dev/null 2>&1; then
+    if debconf-set-selections -v "$SCRIPT_DIR/conf/debian.cfg" 2>&1 | grep -q "Trying to set 'finish-install/reboot_in_progress'"; then
+        _dss_rb=1
+    fi
+else
+    if awk '/^d-i finish-install\/reboot_in_progress note$/ { if (prev !~ /\\$/) found=1 } { prev=$0 } END { exit !found }' "$SCRIPT_DIR/conf/debian.cfg"; then
+        _dss_rb=1
+    fi
+fi
+if [ "$_dss_rb" = 1 ]; then
+    ok "T85 debconf loads auto-reboot directive (finish-install/reboot_in_progress set)"
+else
+    bad "T85 debconf loads auto-reboot directive (finish-install/reboot_in_progress set)"
+fi
+# T86: Alpine auto-reboot — after a successful install, trans.sh must sync
+# and reboot (unless hold=2, which exits first). Guards the existing
+# behaviour so it is not accidentally removed.
+if tail -n 12 "$SCRIPT_DIR/conf/trans.sh" | grep -q '^sync$' && tail -n 12 "$SCRIPT_DIR/conf/trans.sh" | grep -q '^reboot$' && grep -q 'if \[ "$hold" = 2 \]; then' "$SCRIPT_DIR/conf/trans.sh"; then
+    ok "T86 trans.sh Alpine auto-reboots after install (sync + reboot, hold=2 exits first)"
+else
+    bad "T86 trans.sh Alpine auto-reboots after install (sync + reboot, hold=2 exits first)"
+fi
+
 # 清理测试产生的 wrapper 工作目录（下次运行会重建）
 rm -rf /root/.dd
 
