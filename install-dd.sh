@@ -1,21 +1,21 @@
 #!/bin/sh
-# 一键 DD 重装系统：Alpine / Debian / Ubuntu
+# 一键 DD 重装系统：Alpine / Debian
 #
 # 基于上游 bin456789/reinstall（GPL-3.0）：
 #   https://github.com/bin456789/reinstall
 # 本脚本是自包含的：上游 reinstall.sh 的代码已内嵌在本文件末尾（见
 # extract_upstream），运行时直接写出使用，不再从上游下载主脚本。
 # 上游的 GPL-3.0 许可证与署名保留在内嵌代码的头部。
-# 辅助配置文件（trans.sh、debian.cfg、ubuntu.yaml 等）改从本仓库
+# 辅助配置文件（trans.sh、debian.cfg 等）改从本仓库
 # bestmiao/dd 的 conf/ 目录获取，不再依赖原仓库。
 # 重装逻辑、镜像下载、网络配置由内嵌的上游代码处理。
 # 本脚本只做：选系统 → 确认 → 写出内嵌脚本 → 调用。
 #
-# 支持的目标系统：Alpine、Debian、Ubuntu（仅此三个），每个系统至少 3 个版本
+# 支持的目标系统：Alpine、Debian（仅此两个），每个系统至少 3 个版本
 # 许可证：本脚本（wrapper 部分）GPL-3.0，与上游保持一致。
 #
 # 警告：DD 会清除整块硬盘的全部数据（包括所有分区），执行前请备份！
-# 本脚本用 POSIX sh 编写（不用 bash 专有语法），Alpine/Debian/Ubuntu 下都能直接跑。
+# 本脚本用 POSIX sh 编写（不用 bash 专有语法），Alpine/Debian 下都能直接跑.
 
 VERSION="1.1.0"
 
@@ -23,11 +23,9 @@ WORKDIR="/root/.dd"
 
 ALPINE_VERSIONS="3.22 3.23 3.24 3.25"
 DEBIAN_VERSIONS="9 10 11 12 13"
-UBUNTU_VERSIONS="18.04 20.04 22.04 24.04 26.04 26.10"
 
 ALPINE_DEFAULT="3.25"
 DEBIAN_DEFAULT="13"
-UBUNTU_DEFAULT="24.04"
 
 # 仅供测试：DD_FAKE_EUID 设为非 0 时模拟非 root；DD_REINSTALL_SH 指定要调用的
 # 重装脚本路径（默认用内嵌脚本），用于测试参数透传。正常使用不要设置这两个变量。
@@ -112,7 +110,6 @@ is_supported_version() {
     case "$_os" in
         alpine) _list="$ALPINE_VERSIONS" ;;
         debian) _list="$DEBIAN_VERSIONS" ;;
-        ubuntu) _list="$UBUNTU_VERSIONS" ;;
         *) return 1 ;;
     esac
     case " $_list " in
@@ -125,7 +122,6 @@ default_version() {
     case "$1" in
         alpine) printf '%s' "$ALPINE_DEFAULT" ;;
         debian) printf '%s' "$DEBIAN_DEFAULT" ;;
-        ubuntu) printf '%s' "$UBUNTU_DEFAULT" ;;
     esac
 }
 
@@ -157,37 +153,23 @@ image_url() {
             esac
             printf 'https://deb.debian.org/debian/dists/%s/main/installer-%s/current/images/netboot/debian-installer/%s/linux' "$_codename" "$_debarch" "$_debarch"
             ;;
-        ubuntu)
-            case "$_ver" in
-                18.04) _codename="bionic" ;;
-                20.04) _codename="focal" ;;
-                22.04) _codename="jammy" ;;
-                24.04) _codename="noble" ;;
-                26.04) _codename="resolute" ;;
-                26.10) _codename="stonking" ;;
-                *) return 1 ;;
-            esac
-            printf 'https://cloud-images.ubuntu.com/releases/%s/release/ubuntu-%s-server-cloudimg-%s.img' "$_codename" "$_ver" "$_debarch"
-            ;;
         *) return 1 ;;
     esac
 }
 
 menu_os() {
     echo "== 一键 DD 重装系统 =="
-    echo "目标系统（只支持以下三个）："
+    echo "目标系统（只支持以下两个）："
     echo "  1) Alpine"
     echo "  2) Debian"
-    echo "  3) Ubuntu"
     while :; do
-        if ! _ans=$(ask "请选择 [1-3]: " ""); then
+        if ! _ans=$(ask "请选择 [1-2]: " ""); then
             die "输入结束，已取消。"
         fi
         case "$_ans" in
             1|alpine|Alpine) OS="alpine"; return 0 ;;
             2|debian|Debian) OS="debian"; return 0 ;;
-            3|ubuntu|Ubuntu) OS="ubuntu"; return 0 ;;
-            *) echo "输入无效，请输入 1、2 或 3。" >&2 ;;
+            *) echo "输入无效，请输入 1 或 2。" >&2 ;;
         esac
     done
 }
@@ -196,7 +178,6 @@ menu_version() {
     case "$1" in
         alpine) _def="$ALPINE_DEFAULT"; _opts="3.22 / 3.23 / 3.24 / 3.25" ;;
         debian) _def="$DEBIAN_DEFAULT"; _opts="11 / 12 / 13" ;;
-        ubuntu) _def="$UBUNTU_DEFAULT"; _opts="20.04 / 22.04 / 24.04" ;;
     esac
     if ! _ans=$(ask "版本 [$_opts，直接回车用默认 $_def]: " "$_def"); then
         die "输入结束，已取消。"
@@ -204,7 +185,7 @@ menu_version() {
     if is_supported_version "$1" "$_ans"; then
         VER="$_ans"
     else
-        die "不支持的版本：$1 $_ans（支持：alpine $ALPINE_VERSIONS；debian $DEBIAN_VERSIONS；ubuntu $UBUNTU_VERSIONS）"
+        die "不支持的版本：$1 $_ans（支持：alpine $ALPINE_VERSIONS；debian $DEBIAN_VERSIONS）"
     fi
 }
 
@@ -353,7 +334,6 @@ Usage: $reinstall_____ anolis      7|8|23
                        opensuse    16.0|16.1|tumbleweed
                        kali        last-snapshot|rolling
                        openeuler   20.03|22.03|24.03|26.09
-                       ubuntu      18.04|20.04|22.04|24.04|26.04|26.10 [--minimal]
                        arch
                        gentoo
                        aosc
@@ -380,7 +360,7 @@ Usage: $reinstall_____ anolis      7|8|23
                        [--no-auto-drivers]         (only for iso installation)
 
                        For Linux Only:
-                       [--no-cloud-kernel]         (only for Debian/Ubuntu/Alpine/openSUSE)
+                       [--no-cloud-kernel]         (only for Debian/Alpine/openSUSE)
                        [--no-deps]                 (skip installing basic dependencies after reinstall)
 
        Manual:         https://github.com/bin456789/reinstall
@@ -1973,81 +1953,6 @@ Continue?
         fi
     }
 
-    setos_ubuntu() {
-        case "$releasever" in
-        18.04) codename=bionic ;;
-        20.04) codename=focal ;;
-        22.04) codename=jammy ;;
-        24.04) codename=noble ;;
-        26.04) codename=resolute ;;
-        26.10) codename=stonking ;;
-        esac
-
-        if is_use_cloud_image; then
-            # cloud image
-            if [ -z "$img" ]; then
-                if is_in_china; then
-                    # 有的源没有 releases 镜像
-                    # https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cloud-images/releases/
-                    #   https://unicom.mirrors.ustc.edu.cn/ubuntu-cloud-images/releases/
-                    #            https://mirror.nju.edu.cn/ubuntu-cloud-images/releases/
-
-                    ci_mirror=https://mirror.nju.edu.cn/ubuntu-cloud-images
-                else
-                    ci_mirror=https://cloud-images.ubuntu.com
-                fi
-
-                # 以下版本有 minimal 镜像
-                # amd64 所有
-                # arm64 24.04 和以上
-                is_have_minimal_image() {
-                    [ "$basearch_alt" = amd64 ] || [ "${releasever%.*}" -ge 24 ]
-                }
-
-                basearch_img=$basearch_alt
-                if [ "$basearch_alt" = amd64 ] && [ "${releasever%.*}" -ge 26 ] && is_cpu_supports_x86_64_v3; then
-                    basearch_img=amd64v3
-                fi
-
-                if [ "$minimal" = 1 ]; then
-                    if ! is_have_minimal_image; then
-                        error_and_exit "Minimal cloud image is not available for $releasever $basearch_alt."
-                    fi
-                    img=$ci_mirror/minimal/releases/$codename/release/ubuntu-$releasever-minimal-cloudimg-$basearch_img.img
-                else
-                    # 用 codename 而不是 releasever，可减少一次跳转
-                    img=$ci_mirror/releases/$codename/release/ubuntu-$releasever-server-cloudimg-$basearch_img.img
-                fi
-            fi
-            set_osvar img "$img"
-        else
-            # 传统安装
-            if is_in_china; then
-                case "$basearch" in
-                "x86_64") mirror=https://mirror.nju.edu.cn/ubuntu-releases/$releasever ;;
-                "aarch64") mirror=https://mirror.nju.edu.cn/ubuntu-cdimage/releases/$releasever/release ;;
-                esac
-            else
-                case "$basearch" in
-                "x86_64") mirror=https://releases.ubuntu.com/$releasever ;;
-                "aarch64") mirror=https://cdimage.ubuntu.com/releases/$releasever/release ;;
-                esac
-            fi
-
-            # iso
-            filename=$(curl -L $mirror/ | grep -oP "ubuntu-$releasever.*?-live-server-$basearch_alt.iso" |
-                sort -uV | tail -1 | grep .)
-            iso=$mirror/$filename
-            # 在 ubuntu 20.04 上，file 命令检测 ubuntu 22.04 iso 结果是 DOS/MBR boot sector
-            test_url "$iso" iso
-            set_osvar iso "$iso"
-
-            # ks
-            set_osvar ks "$confhome/deprecated/ubuntu.yaml"
-            set_osvar minimal "$minimal"
-        fi
-    }
-
     setos_arch() {
         if [ "$basearch" = "x86_64" ]; then
             if is_in_china; then
@@ -2646,7 +2551,6 @@ verify_os_name() {
         'opensuse    16.0|16.1|tumbleweed' \
         'alpine      3.22|3.23|3.24|3.25' \
         'openeuler   20.03|22.03|24.03|26.09' \
-        'ubuntu      18.04|20.04|22.04|24.04|26.04|26.10' \
         'kali        last-snapshot|rolling' \
         'redhat' \
         'arch' \
@@ -6418,19 +6322,18 @@ usage() {
     cat <<EOF
 一键 DD 重装系统 v$VERSION
 用法：
-  一键 DD 重装系统（Alpine / Debian / Ubuntu）
+  一键 DD 重装系统（Alpine / Debian）
   交互菜单：  bash install-dd.sh
   命令行：    bash install-dd.sh <系统> [版本] [选项]
               bash install-dd.sh --os debian --version 13
 
-  系统：      alpine | debian | ubuntu（仅支持这三个）
+  系统：      alpine | debian（仅支持这两个）
   版本：      不填则用默认（最新稳定版）
               alpine 默认 $ALPINE_DEFAULT（可选 $ALPINE_VERSIONS）
               debian 默认 $DEBIAN_DEFAULT（可选 $DEBIAN_VERSIONS）
-              ubuntu 默认 $UBUNTU_DEFAULT（可选 $UBUNTU_VERSIONS）
 
   选项：
-    --os 系统            目标系统：alpine / debian / ubuntu
+    --os 系统            目标系统：alpine / debian
     --version 版本       目标版本（见上）
     --password 密码      设置 root 密码（不填则由重装脚本提示，留空随机生成）
     --ssh-key 公钥       设置 SSH 登录公钥（用公钥时密码为空）
@@ -6442,7 +6345,6 @@ usage() {
 
   例子：
     bash install-dd.sh debian 13
-    bash install-dd.sh ubuntu 24.04 --password 'MyPass123'
     bash install-dd.sh alpine --dry-run
 
   警告：DD 会清除整块硬盘的全部数据，执行前请备份！
@@ -6508,8 +6410,8 @@ if [ -z "$OS" ]; then
     menu_os
 fi
 case "$OS" in
-    alpine|debian|ubuntu) ;;
-    *) die "不支持的系统：$OS（只支持 alpine / debian / ubuntu）" ;;
+    alpine|debian) ;;
+    *) die "不支持的系统：$OS（只支持 alpine / debian）" ;;
 esac
 
 if [ -z "$VER" ]; then
@@ -6519,7 +6421,7 @@ if [ -z "$VER" ]; then
         VER=$(default_version "$OS")
     fi
 fi
-is_supported_version "$OS" "$VER" || die "不支持的版本：$OS $VER（支持：alpine $ALPINE_VERSIONS；debian $DEBIAN_VERSIONS；ubuntu $UBUNTU_VERSIONS）"
+is_supported_version "$OS" "$VER" || die "不支持的版本：$OS $VER（支持：alpine $ALPINE_VERSIONS；debian $DEBIAN_VERSIONS）"
 
 if [ "$DRY_RUN" = "1" ]; then
     dry_run

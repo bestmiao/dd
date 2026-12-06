@@ -83,21 +83,22 @@ echo "=== menu parsing (dry-run) ==="
 run_pipe "T10 menu 1 + default -> alpine 3.25" 0 "alpine 3.25" "1\n\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
 run_pipe "T11 menu invalid then 2 -> debian 13" 0 "debian 13" "9\n2\n\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
 run_pipe "T12 menu 2 + version 12 -> debian 12" 0 "debian 12" "2\n12\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
-run_pipe "T13 menu 3 + version 22.04 -> ubuntu 22.04" 0 "ubuntu 22.04" "3\n22.04\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T13 menu 3 now invalid, then 1 -> alpine 3.25" 0 "alpine 3.25" "3\n1\n\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
 run_pipe "T14 menu invalid version rejected" nonzero "不支持" "2\n99\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
 run_pipe "T15 menu EOF aborts (no infinite loop)" nonzero "已取消" "" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
 run_pipe "T16 menu 2 + version 11 -> debian 11" 0 "debian 11" "2\n11\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
-run_pipe "T17 menu 3 + version 20.04 -> ubuntu 20.04" 0 "ubuntu 20.04" "3\n20.04\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T17 menu 1 + version 3.24 -> alpine 3.24" 0 "alpine 3.24" "1\n3.24\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T18 menu ubuntu text rejected as invalid" 0 "输入无效" "ubuntu\n1\n\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
 
 echo "=== CLI dry-run (URL reachability) ==="
 run_case "T20 CLI debian 13" 0 "检查通过" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13 --dry-run
 run_case "T21 CLI debian 12" 0 "检查通过" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 12 --dry-run
-run_case "T22 CLI ubuntu 24.04" 0 "检查通过" env DD_FAKE_EUID=0 sh "$SCRIPT" --os ubuntu --version 24.04 --dry-run
-run_case "T23 CLI ubuntu 22.04" 0 "检查通过" env DD_FAKE_EUID=0 sh "$SCRIPT" ubuntu 22.04 --dry-run
+run_case "T22 CLI --os ubuntu rejected" nonzero "不支持" env DD_FAKE_EUID=0 sh "$SCRIPT" --os ubuntu --version 24.04 --dry-run
+run_case "T23 CLI ubuntu positional rejected" nonzero "不支持" env DD_FAKE_EUID=0 sh "$SCRIPT" ubuntu 22.04 --dry-run
 run_case "T24 CLI alpine 3.25" 0 "检查通过" env DD_FAKE_EUID=0 sh "$SCRIPT" alpine 3.25 --dry-run
 run_case "T25 CLI alpine 3.24" 0 "检查通过" env DD_FAKE_EUID=0 sh "$SCRIPT" alpine --version 3.24 --dry-run
 run_case "T26 uppercase OS normalized" 0 "debian 13" env DD_FAKE_EUID=0 sh "$SCRIPT" Debian 13 --dry-run
-run_case "T27 CLI ubuntu bad version" nonzero "不支持" env DD_FAKE_EUID=0 sh "$SCRIPT" ubuntu 99.99 --dry-run
+run_case "T27 CLI --os=ubuntu rejected" nonzero "不支持" env DD_FAKE_EUID=0 sh "$SCRIPT" --os=ubuntu --dry-run
 
 echo "=== confirmation gate (must not reach download) ==="
 run_pipe "T30 confirm 'no' aborts" nonzero "已取消" "no\n" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13
@@ -115,7 +116,7 @@ fi
 echo "=== full path with fake reinstall script ==="
 run_case "T40 --yes runs fake reinstall" 0 "FAKE-UPSTREAM ARGS: debian 13" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes
 run_case "T41 --yes post-run instructions" 0 "已设置重装" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes
-run_case "T42 options forwarded" 0 "FAKE-UPSTREAM ARGS: ubuntu 22.04 --password Secret123 --ssh-port 2222" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" ubuntu 22.04 --yes --password Secret123 --ssh-port 2222
+run_case "T42 options forwarded" 0 "FAKE-UPSTREAM ARGS: debian 12 --password Secret123 --ssh-port 2222" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 12 --yes --password Secret123 --ssh-port 2222
 run_case "T43 ssh-key forwarded" 0 "--ssh-key ssh-ed25519 AAAA" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" alpine 3.25 --yes --ssh-key "ssh-ed25519 AAAA"
 run_case "T44 missing fake reinstall fails" nonzero "测试覆盖脚本复制失败" env DD_FAKE_EUID=0 DD_REINSTALL_SH="/nonexistent/fake.sh" sh "$SCRIPT" debian 13 --yes
 
@@ -153,13 +154,13 @@ fi
 
 echo "=== conf files (vendored, bestmiao/dd) ==="
 _conf_ok=1
-for _f in trans.sh initrd-network.sh debian.cfg deprecated/ubuntu.yaml fix-eth-name.sh fix-eth-name.service get-xda.sh ttys.sh; do
+for _f in trans.sh initrd-network.sh debian.cfg fix-eth-name.sh fix-eth-name.service get-xda.sh ttys.sh; do
     [ -f "$SCRIPT_DIR/conf/$_f" ] || _conf_ok=0
 done
 if [ "$_conf_ok" = "1" ]; then
-    ok "T52 all 8 conf files present"
+    ok "T52 all 7 conf files present"
 else
-    bad "T52 all 8 conf files present"
+    bad "T52 all 7 conf files present"
 fi
 if grep -q "SCRIPT_VERSION=4BACD833-A585-23BA-6CBB-9AA4E08E0005" "$SCRIPT_DIR/conf/trans.sh" && grep -q "SCRIPT_VERSION=4BACD833-A585-23BA-6CBB-9AA4E08E0005" "$SCRIPT"; then
     ok "T53 conf/trans.sh SCRIPT_VERSION matches embedded reinstall.sh"
@@ -198,11 +199,11 @@ if grep -q 'no_deps' "$SCRIPT_DIR/conf/debian.cfg" && grep -q 'in-target env DEB
 else
     bad "T65 debian.cfg late_command installs base deps (guarded)"
 fi
-# Ubuntu autoinstall: late-commands installs deps, guarded by no_deps
-if grep -q 'no_deps' "$SCRIPT_DIR/conf/deprecated/ubuntu.yaml" && grep -q 'curtin in-target --target=/target -- env DEBIAN_FRONTEND=noninteractive apt-get install -y curl wget git vim htop unzip jq socat ca-certificates gnupg openssl iproute2 iptables net-tools dnsutils lsof sudo' "$SCRIPT_DIR/conf/deprecated/ubuntu.yaml"; then
-    ok "T66 ubuntu.yaml late-commands installs base deps (guarded)"
+# Ubuntu is gone: no ubuntu.yaml, no setos_ubuntu, no ubuntu in verify_os_name
+if [ ! -f "$SCRIPT_DIR/conf/deprecated/ubuntu.yaml" ] && [ ! -d "$SCRIPT_DIR/conf/deprecated" ]; then
+    ok "T66 ubuntu.yaml removed (no deprecated dir)"
 else
-    bad "T66 ubuntu.yaml late-commands installs base deps (guarded)"
+    bad "T66 ubuntu.yaml removed (no deprecated dir)"
 fi
 # Alpine: trans.sh install_alpine installs deps via apk, guarded by no_deps; uses bind-tools not dnsutils
 _alp_line=$(grep 'chroot /os apk add curl wget git' "$SCRIPT_DIR/conf/trans.sh" || true)
@@ -216,6 +217,50 @@ if sh "$SCRIPT" --help 2>&1 | grep -q -- "--no-deps"; then
     ok "T68 --help documents --no-deps"
 else
     bad "T68 --help documents --no-deps"
+fi
+
+echo "=== Ubuntu removed + minimal install (small-memory VPS) ==="
+# Wrapper --help must not mention ubuntu anywhere
+if sh "$SCRIPT" --help 2>&1 | grep -qi ubuntu; then
+    bad "T69 --help has no ubuntu"
+else
+    ok "T69 --help has no ubuntu"
+fi
+# Wrapper source must not reference UBUNTU versions/defaults
+if grep -q "UBUNTU_VERSIONS\|UBUNTU_DEFAULT" "$SCRIPT"; then
+    bad "T70 wrapper has no UBUNTU_VERSIONS/UBUNTU_DEFAULT"
+else
+    ok "T70 wrapper has no UBUNTU_VERSIONS/UBUNTU_DEFAULT"
+fi
+# Embedded script must not define setos_ubuntu
+if grep -q "setos_ubuntu" "$SCRIPT"; then
+    bad "T71 embedded has no setos_ubuntu"
+else
+    ok "T71 embedded has no setos_ubuntu"
+fi
+# Embedded verify_os_name must not list ubuntu
+if grep -q "'ubuntu" "$SCRIPT"; then
+    bad "T72 embedded verify_os_name has no ubuntu"
+else
+    ok "T72 embedded verify_os_name has no ubuntu"
+fi
+# Debian preseed: tasksel only ssh-server (minimal, no desktop/standard)
+if grep -q "tasksel tasksel/first multiselect ssh-server" "$SCRIPT_DIR/conf/debian.cfg"; then
+    ok "T73 debian.cfg tasksel ssh-server only"
+else
+    bad "T73 debian.cfg tasksel ssh-server only"
+fi
+# Debian late_command writes APT no-recommends config before installing deps
+if grep -q '99norecommends' "$SCRIPT_DIR/conf/debian.cfg" && grep -q 'APT::Install-Recommends "false"' "$SCRIPT_DIR/conf/debian.cfg"; then
+    ok "T74 debian.cfg late_command disables APT recommends"
+else
+    bad "T74 debian.cfg late_command disables APT recommends"
+fi
+# Debian install-time swap target raised 512 -> 1024 (small-memory VPS)
+if grep -q 'swap_size=$((1024 - mem))' "$SCRIPT_DIR/conf/debian.cfg"; then
+    ok "T75 debian.cfg install-time swap target is 1024MB"
+else
+    bad "T75 debian.cfg install-time swap target is 1024MB"
 fi
 
 # 清理测试产生的 wrapper 工作目录（下次运行会重建）
