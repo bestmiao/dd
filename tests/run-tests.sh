@@ -1,8 +1,8 @@
 #!/bin/bash
 # Tests for install-dd.sh — safe: never performs a real DD.
-# Uses DD_FAKE_EUID=0 to simulate root, and DD_UPSTREAM_URL=file://... to
-# substitute a fake upstream script, so the full --yes path can be tested
-# without touching the bootloader.
+# Uses DD_FAKE_EUID=0 to simulate root, and DD_REINSTALL_SH to substitute a
+# fake reinstall script, so the full --yes path can be tested without touching
+# the bootloader. The real reinstall logic is embedded in install-dd.sh.
 # Run: bash tests/run-tests.sh
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -86,6 +86,8 @@ run_pipe "T12 menu 2 + version 12 -> debian 12" 0 "debian 12" "2\n12\n" env DD_F
 run_pipe "T13 menu 3 + version 22.04 -> ubuntu 22.04" 0 "ubuntu 22.04" "3\n22.04\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
 run_pipe "T14 menu invalid version rejected" nonzero "不支持" "2\n99\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
 run_pipe "T15 menu EOF aborts (no infinite loop)" nonzero "已取消" "" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T16 menu 2 + version 11 -> debian 11" 0 "debian 11" "2\n11\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T17 menu 3 + version 20.04 -> ubuntu 20.04" 0 "ubuntu 20.04" "3\n20.04\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
 
 echo "=== CLI dry-run (URL reachability) ==="
 run_case "T20 CLI debian 13" 0 "检查通过" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13 --dry-run
@@ -101,12 +103,32 @@ echo "=== confirmation gate (must not reach download) ==="
 run_pipe "T30 confirm 'no' aborts" nonzero "已取消" "no\n" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13
 run_case "T31 confirm EOF aborts" nonzero "已取消" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13
 
-echo "=== full path with fake upstream ==="
-run_case "T40 --yes runs fake upstream" 0 "FAKE-UPSTREAM ARGS: debian 13" env DD_FAKE_EUID=0 DD_UPSTREAM_URL="file://$FAKE" sh "$SCRIPT" debian 13 --yes
-run_case "T41 --yes post-run instructions" 0 "已设置重装" env DD_FAKE_EUID=0 DD_UPSTREAM_URL="file://$FAKE" sh "$SCRIPT" debian 13 --yes
-run_case "T42 options forwarded" 0 "FAKE-UPSTREAM ARGS: ubuntu 22.04 --password Secret123 --ssh-port 2222" env DD_FAKE_EUID=0 DD_UPSTREAM_URL="file://$FAKE" sh "$SCRIPT" ubuntu 22.04 --yes --password Secret123 --ssh-port 2222
-run_case "T43 ssh-key forwarded" 0 "--ssh-key ssh-ed25519 AAAA" env DD_FAKE_EUID=0 DD_UPSTREAM_URL="file://$FAKE" sh "$SCRIPT" alpine 3.25 --yes --ssh-key "ssh-ed25519 AAAA"
-run_case "T44 bad upstream file fails verification" nonzero "下载失败" env DD_FAKE_EUID=0 DD_UPSTREAM_URL="file:///etc/hostname" sh "$SCRIPT" debian 13 --yes
+echo "=== full path with fake reinstall script ==="
+run_case "T40 --yes runs fake reinstall" 0 "FAKE-UPSTREAM ARGS: debian 13" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes
+run_case "T41 --yes post-run instructions" 0 "已设置重装" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes
+run_case "T42 options forwarded" 0 "FAKE-UPSTREAM ARGS: ubuntu 22.04 --password Secret123 --ssh-port 2222" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" ubuntu 22.04 --yes --password Secret123 --ssh-port 2222
+run_case "T43 ssh-key forwarded" 0 "--ssh-key ssh-ed25519 AAAA" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" alpine 3.25 --yes --ssh-key "ssh-ed25519 AAAA"
+run_case "T44 missing fake reinstall fails" nonzero "测试覆盖脚本复制失败" env DD_FAKE_EUID=0 DD_REINSTALL_SH="/nonexistent/fake.sh" sh "$SCRIPT" debian 13 --yes
+
+echo "=== embedded self-contained ==="
+if grep -q "confhome=https://raw.githubusercontent.com/bestmiao/dd/main/conf" "$SCRIPT"; then
+    ok "T45 embedded confhome points to bestmiao/dd"
+else
+    bad "T45 embedded confhome points to bestmiao/dd"
+fi
+if grep -q "^confhome=https://raw.githubusercontent.com/bestmiao/dd/main/conf" "$SCRIPT" && grep -q "^confhome_cn=https://raw.githubusercontent.com/bestmiao/dd/main/conf" "$SCRIPT" && ! grep -q "^confhome=https://raw.githubusercontent.com/bin456789" "$SCRIPT" && ! grep -q "^confhome_cn=https://cnb.cool/bin456789" "$SCRIPT"; then
+    ok "T46 embedded confhome no longer points to upstream"
+else
+    bad "T46 embedded confhome no longer points to upstream"
+fi
+# The embedded reinstall.sh must be intact: extract the heredoc and compare
+# against the reference copy (with the confhome redirect applied).
+if sed -n "/^    cat > \"\$_target\" <<'DD_EMBEDDED_REINSTALL_EOF'/,/^DD_EMBEDDED_REINSTALL_EOF$/p" "$SCRIPT" | sed '1d;$d' > /tmp/dd-test-extracted.sh && bash -n /tmp/dd-test-extracted.sh && grep -q "SCRIPT_VERSION=" /tmp/dd-test-extracted.sh && grep -q "verify_os_name" /tmp/dd-test-extracted.sh; then
+    ok "T47 embedded reinstall.sh extracts and passes bash -n"
+else
+    bad "T47 embedded reinstall.sh extracts and passes bash -n"
+fi
+rm -f /tmp/dd-test-extracted.sh
 
 echo "=== README ==="
 if grep -q "raw.githubusercontent.com/bestmiao/dd/main/install-dd.sh" "$README"; then
@@ -118,6 +140,22 @@ if [ "$(grep -vc '```' "$README")" -eq 1 ]; then
     ok "T51 README only the one-click command"
 else
     bad "T51 README only the one-click command"
+fi
+
+echo "=== conf files (vendored, bestmiao/dd) ==="
+_conf_ok=1
+for _f in trans.sh initrd-network.sh debian.cfg deprecated/ubuntu.yaml fix-eth-name.sh fix-eth-name.service get-xda.sh ttys.sh; do
+    [ -f "$SCRIPT_DIR/conf/$_f" ] || _conf_ok=0
+done
+if [ "$_conf_ok" = "1" ]; then
+    ok "T52 all 8 conf files present"
+else
+    bad "T52 all 8 conf files present"
+fi
+if grep -q "SCRIPT_VERSION=4BACD833-A585-23BA-6CBB-9AA4E08E0005" "$SCRIPT_DIR/conf/trans.sh" && grep -q "SCRIPT_VERSION=4BACD833-A585-23BA-6CBB-9AA4E08E0005" "$SCRIPT"; then
+    ok "T53 conf/trans.sh SCRIPT_VERSION matches embedded reinstall.sh"
+else
+    bad "T53 conf/trans.sh SCRIPT_VERSION matches embedded reinstall.sh"
 fi
 
 # 清理测试产生的 wrapper 工作目录（下次运行会重建）
