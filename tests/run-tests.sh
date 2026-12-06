@@ -262,6 +262,48 @@ if grep -q 'swap_size=$((1024 - mem))' "$SCRIPT_DIR/conf/debian.cfg"; then
 else
     bad "T75 debian.cfg install-time swap target is 1024MB"
 fi
+# Root password: save_password generates a yescrypt hash (Debian 13 native format)
+# and the yescrypt block must not be disabled behind "if false"
+if grep -q 'password-linux-yescrypt' "$SCRIPT" && ! grep -A3 '# yescrypt' "$SCRIPT" | grep -q 'if false'; then
+    ok "T76 install-dd.sh generates yescrypt password hash"
+else
+    bad "T76 install-dd.sh generates yescrypt password hash"
+fi
+# Debian preseed: password_hash_for_preseed prefers the yescrypt hash when present
+if grep -q 'password_hash_for_preseed=$(cat /configs/password-linux-yescrypt)' "$SCRIPT_DIR/conf/debian.cfg"; then
+    ok "T77 debian.cfg preseed prefers yescrypt hash"
+else
+    bad "T77 debian.cfg preseed prefers yescrypt hash"
+fi
+# Debian late_command: set the login user's password directly in the target
+# via in-target chpasswd -e (does not rely on the preseed/user-setup path,
+# which left the installed Debian 13 with a wrong/locked root password)
+if grep -q 'in-target chpasswd -e' "$SCRIPT_DIR/conf/debian.cfg" && grep -q 'password-linux-yescrypt' "$SCRIPT_DIR/conf/debian.cfg"; then
+    ok "T78 debian.cfg late_command sets password in target via chpasswd -e"
+else
+    bad "T78 debian.cfg late_command sets password in target via chpasswd -e"
+fi
+# Debian late_command: explicitly allow password auth in the target sshd config
+# (password-login branch must not leave PasswordAuthentication at an uncertain default)
+if grep -q 'PasswordAuthentication yes' "$SCRIPT_DIR/conf/debian.cfg"; then
+    ok "T79 debian.cfg late_command sets PasswordAuthentication yes in target"
+else
+    bad "T79 debian.cfg late_command sets PasswordAuthentication yes in target"
+fi
+# Alpine: install_alpine explicitly installs openssh-server in the target,
+# sets the password, and enables sshd (must not rely on setup-disk lbu overlay)
+if grep -q 'chroot /os apk add openssh-server' "$SCRIPT_DIR/conf/trans.sh" && grep -q 'change_user_password /os' "$SCRIPT_DIR/conf/trans.sh" && grep -q 'rc-update add sshd default' "$SCRIPT_DIR/conf/trans.sh"; then
+    ok "T80 trans.sh Alpine installs openssh, sets password, enables sshd"
+else
+    bad "T80 trans.sh Alpine installs openssh, sets password, enables sshd"
+fi
+# Alpine: install_alpine regenerates SSH host keys in the target
+# (lbu overlay may copy the live environment's keys)
+if grep -q 'rm -f /os/etc/ssh/ssh_host_\*' "$SCRIPT_DIR/conf/trans.sh" && grep -q 'chroot /os /usr/bin/ssh-keygen -A' "$SCRIPT_DIR/conf/trans.sh"; then
+    ok "T81 trans.sh Alpine regenerates SSH host keys in target"
+else
+    bad "T81 trans.sh Alpine regenerates SSH host keys in target"
+fi
 
 # 清理测试产生的 wrapper 工作目录（下次运行会重建）
 rm -rf /root/.dd

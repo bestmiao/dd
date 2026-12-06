@@ -3157,12 +3157,12 @@ save_password() {
     echo "$crypted" >"$dir/password-linux-sha512"
 
     # yescrypt
-    # 旧系统不支持，先不管
-    if false; then
-        if mkpasswd -m help | grep -wq yescrypt; then
-            crypted=$(printf '%s' "$password" | mkpasswd -m yescrypt --stdin)
-            echo "$crypted" >"$dir/password-linux-yescrypt"
-        fi
+    # Debian 13 默认用 yescrypt 做密码哈希；能生成就生成一份给 preseed/late_command 用
+    # 生成不了也不影响安装（late_command 会用上面的 sha512 兜底，chpasswd -e 两种都认）
+    if mkpasswd -m help 2>/dev/null | grep -wq yescrypt; then
+        crypted=$(printf '%s' "$password" | mkpasswd -m yescrypt --stdin 2>/dev/null) && [ -n "$crypted" ] && echo "$crypted" >"$dir/password-linux-yescrypt"
+    elif is_have_cmd python3 && python3 -c "import crypt; crypt.mksalt(crypt.METHOD_YESCRYPT)" 2>/dev/null; then
+        crypted=$(python3 -c "import crypt, sys; print(crypt.crypt(sys.argv[1], crypt.mksalt(crypt.METHOD_YESCRYPT)))" "$password" 2>/dev/null) && [ -n "$crypted" ] && echo "$crypted" >"$dir/password-linux-yescrypt"
     fi
 
     # windows

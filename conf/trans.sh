@@ -1808,10 +1808,27 @@ install_alpine() {
         chroot /os apk add curl wget git vim htop unzip jq socat ca-certificates gnupg openssl iproute2 iptables bind-tools lsof sudo || echo "warning: base deps install failed"
     fi
 
-    # 设置公钥
+    # 设置 SSH + 密码（必须显式做，不能依赖 setup-disk 的 lbu 覆盖：
+    # setup-disk 只装 live 的 world，未必包含 openssh，也不启用 sshd，
+    # 更不会给目标系统设 root 密码；不做这几步装完就登不进）
+    # openssh 可能已在 live 的 world 里，apk add 已安装时是空操作
+    chroot /os apk add openssh-server || echo "warning: apk add openssh-server failed"
     add_user_if_need /os
     if is_need_set_ssh_keys; then
         set_ssh_keys_and_del_password /os
+        if [ -x /os/usr/sbin/sshd ]; then change_ssh_conf_for_key_login /os; else echo "warning: sshd not found in target, skipping sshd config"; fi
+    else
+        # 直接在目标系统里写密码（chpasswd -e，sha512 哈希）
+        change_user_password /os
+        if [ -x /os/usr/sbin/sshd ]; then change_ssh_conf_for_password_login /os; else echo "warning: sshd not found in target, skipping sshd config"; fi
+    fi
+    # 主机密钥重新生成（lbu 覆盖可能把 live 环境的旧密钥带进来）
+    rm -f /os/etc/ssh/ssh_host_*
+    chroot /os /usr/bin/ssh-keygen -A || true
+    # 启用 sshd（setup-disk 不做这一步）
+    chroot /os rc-update add sshd default || echo "warning: rc-update add sshd failed"
+    if is_need_change_ssh_port; then
+        change_ssh_port /os "$ssh_port"
     fi
 
     # 下载 fix-eth-name
