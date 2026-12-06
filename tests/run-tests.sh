@@ -161,6 +161,57 @@ else
     bad "T53 conf/trans.sh SCRIPT_VERSION matches embedded reinstall.sh"
 fi
 
+echo "=== post-install basic deps (default on, --no-deps to skip) ==="
+run_case "T60 --no-deps forwarded to reinstall" 0 "--no-deps" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes --no-deps
+# Default (no --no-deps): fake must receive exactly "debian 13" with no --no-deps
+_out=$(env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes 2>&1)
+if printf '%s' "$_out" | grep -q "FAKE-UPSTREAM ARGS: debian 13" && ! printf '%s' "$_out" | grep -q -- "--no-deps"; then
+    ok "T61 default does not pass --no-deps"
+else
+    bad "T61 default does not pass --no-deps"
+    echo "  out: $(printf '%s' "$_out" | tail -3)"
+fi
+run_pipe "T62 menu deps N skips" 0 "--no-deps" "2\n13\nn\nY\n" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT"
+# Menu deps default (Enter) installs: fake args must not contain --no-deps
+_out=$(printf '%b' "2\n13\n\nY\n" | env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" 2>&1)
+if printf '%s' "$_out" | grep -q "FAKE-UPSTREAM ARGS: debian 13" && ! printf '%s' "$_out" | grep -q -- "--no-deps"; then
+    ok "T63 menu deps default installs"
+else
+    bad "T63 menu deps default installs"
+    echo "  out: $(printf '%s' "$_out" | tail -3)"
+fi
+# Embedded reinstall.sh accepts --no-deps and puts it on the kernel cmdline
+if grep -q "no_deps=1" "$SCRIPT" && grep -q "no_lockout_threshold no_deps" "$SCRIPT"; then
+    ok "T64 embedded --no-deps parsed and added to extra cmdline"
+else
+    bad "T64 embedded --no-deps parsed and added to extra cmdline"
+fi
+# Debian preseed: late_command installs deps, guarded by no_deps
+if grep -q 'no_deps' "$SCRIPT_DIR/conf/debian.cfg" && grep -q 'in-target env DEBIAN_FRONTEND=noninteractive apt-get install -y curl wget git vim htop unzip jq socat ca-certificates gnupg openssl iproute2 iptables net-tools dnsutils lsof sudo' "$SCRIPT_DIR/conf/debian.cfg"; then
+    ok "T65 debian.cfg late_command installs base deps (guarded)"
+else
+    bad "T65 debian.cfg late_command installs base deps (guarded)"
+fi
+# Ubuntu autoinstall: late-commands installs deps, guarded by no_deps
+if grep -q 'no_deps' "$SCRIPT_DIR/conf/deprecated/ubuntu.yaml" && grep -q 'curtin in-target --target=/target -- env DEBIAN_FRONTEND=noninteractive apt-get install -y curl wget git vim htop unzip jq socat ca-certificates gnupg openssl iproute2 iptables net-tools dnsutils lsof sudo' "$SCRIPT_DIR/conf/deprecated/ubuntu.yaml"; then
+    ok "T66 ubuntu.yaml late-commands installs base deps (guarded)"
+else
+    bad "T66 ubuntu.yaml late-commands installs base deps (guarded)"
+fi
+# Alpine: trans.sh install_alpine installs deps via apk, guarded by no_deps; uses bind-tools not dnsutils
+_alp_line=$(grep 'chroot /os apk add curl wget git' "$SCRIPT_DIR/conf/trans.sh" || true)
+if [ -n "$_alp_line" ] && printf '%s' "$_alp_line" | grep -q "bind-tools" && ! printf '%s' "$_alp_line" | grep -q "dnsutils" && ! printf '%s' "$_alp_line" | grep -q "net-tools" && grep -q 'no_deps' "$SCRIPT_DIR/conf/trans.sh"; then
+    ok "T67 trans.sh Alpine installs base deps via apk (bind-tools, guarded)"
+else
+    bad "T67 trans.sh Alpine installs base deps via apk (bind-tools, guarded)"
+fi
+# Wrapper --help documents --no-deps
+if sh "$SCRIPT" --help 2>&1 | grep -q -- "--no-deps"; then
+    ok "T68 --help documents --no-deps"
+else
+    bad "T68 --help documents --no-deps"
+fi
+
 # 清理测试产生的 wrapper 工作目录（下次运行会重建）
 rm -rf /root/.dd
 

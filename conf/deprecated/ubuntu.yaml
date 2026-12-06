@@ -77,6 +77,12 @@ autoinstall:
       # 升级 cloud-init
       # curtin in-target --target=/target -- apt update
       # curtin in-target --target=/target -- apt install --only-upgrade cloud-init
+
+      # 默认安装基本依赖（extra_no_deps=1 时跳过；失败不中断安装）
+      if [ "${no_deps:-}" != 1 ]; then
+        for i in 1 2 3; do curtin in-target --target=/target -- apt-get update && break; sleep 5; done
+        curtin in-target --target=/target -- env DEBIAN_FRONTEND=noninteractive apt-get install -y curl wget git vim htop unzip jq socat ca-certificates gnupg openssl iproute2 iptables net-tools dnsutils lsof sudo || echo "warning: base deps install failed"
+      fi
   user-data:
     runcmd:
       - |

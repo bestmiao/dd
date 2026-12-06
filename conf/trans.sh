@@ -1802,6 +1802,12 @@ install_alpine() {
     # 默认是 busybox ntp
     printf '\n' | chroot /os setup-ntp || true
 
+    # 默认安装基本依赖（extra_no_deps=1 时跳过；失败不中断安装）
+    if [ "${no_deps:-}" != 1 ]; then
+        chroot /os apk update || true
+        chroot /os apk add curl wget git vim htop unzip jq socat ca-certificates gnupg openssl iproute2 iptables bind-tools lsof sudo || echo "warning: base deps install failed"
+    fi
+
     # 设置公钥
     add_user_if_need /os
     if is_need_set_ssh_keys; then

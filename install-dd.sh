@@ -208,12 +208,23 @@ menu_version() {
     fi
 }
 
+menu_deps() {
+    if ! _ans=$(ask "重装后安装基本依赖（curl/wget/git/vim 等）？[Y/n]: " "Y"); then
+        die "输入结束，已取消。"
+    fi
+    case "$_ans" in
+        [Nn]|[Nn][Oo]) NO_DEPS=1 ;;
+        *) NO_DEPS=0 ;;
+    esac
+}
+
 confirm() {
     echo ""
     echo "========== 确认重装 =========="
     echo "目标系统：$OS $VER"
     echo "架构：$(arch)"
     echo "主机名：$(hostname 2>/dev/null || echo 未知)"
+    if [ "$NO_DEPS" = "1" ]; then echo "基本依赖：不安装"; else echo "基本依赖：安装"; fi
     echo ""
     echo "警告：重装会清除整块硬盘的全部数据（包括所有分区）！"
     echo "root 密码：安装时由重装脚本提示输入，留空则随机生成（重装脚本会显示）。"
@@ -370,6 +381,7 @@ Usage: $reinstall_____ anolis      7|8|23
 
                        For Linux Only:
                        [--no-cloud-kernel]         (only for Debian/Ubuntu/Alpine/openSUSE)
+                       [--no-deps]                 (skip installing basic dependencies after reinstall)
 
        Manual:         https://github.com/bin456789/reinstall
 
@@ -4014,7 +4026,7 @@ build_extra_cmdline() {
     # https://answers.launchpad.net/ubuntu/+question/249456
     # https://salsa.debian.org/installer-team/rootskel/-/blob/master/src/lib/debian-installer-startup.d/S02module-params?ref_type=heads
     for key in confhome hold force_boot_mode force_cn cloud_image no_cloud_kernel main_disk \
-        force_old_windows_setup no_auto_drivers no_lockout_threshold \
+        force_old_windows_setup no_auto_drivers no_lockout_threshold no_deps \
         elts deb_mirror \
         username ssh_port rdp_port web_port web_path allow_ping; do
         value=${!key}
@@ -5664,6 +5676,10 @@ while true; do
         no_cloud_kernel=1
         shift
         ;;
+    --no-deps)
+        no_deps=1
+        shift
+        ;;
     --no-auto-drivers)
         no_auto_drivers=1
         shift
@@ -6420,6 +6436,7 @@ usage() {
     --ssh-key 公钥       设置 SSH 登录公钥（用公钥时密码为空）
     --ssh-port 端口      修改 SSH 端口（默认 22）
     --yes                跳过确认（非交互使用时必须加，否则会取消）
+    --no-deps            重装后不安装基本依赖（默认会安装 curl/wget/git/vim 等）
     --dry-run / --check  只检查参数和镜像地址是否可达，不写重装脚本、不重装
     -h / --help          显示本帮助
 
@@ -6441,6 +6458,7 @@ SSH_KEY=""
 SSH_PORT=""
 DRY_RUN=0
 YES=0
+NO_DEPS=0
 INTERACTIVE=0
 REINSTALL_SH=""
 
@@ -6458,6 +6476,7 @@ while [ $# -gt 0 ]; do
         --ssh-port=*) SSH_PORT="${1#--ssh-port=}"; shift ;;
         --dry-run|--check) DRY_RUN=1; shift ;;
         --yes) YES=1; shift ;;
+        --no-deps) NO_DEPS=1; shift ;;
         -h|--help) usage; exit 0 ;;
         --) shift ;;
         -*) die "未知参数：$1（用 --help 查看用法）" ;;
@@ -6507,6 +6526,10 @@ if [ "$DRY_RUN" = "1" ]; then
     exit 0
 fi
 
+if [ "$INTERACTIVE" = "1" ]; then
+    menu_deps
+fi
+
 confirm
 extract_upstream
 
@@ -6515,6 +6538,7 @@ set -- "$OS" "$VER"
 [ -n "$PASSWORD" ] && set -- "$@" --password "$PASSWORD"
 [ -n "$SSH_KEY" ] && set -- "$@" --ssh-key "$SSH_KEY"
 [ -n "$SSH_PORT" ] && set -- "$@" --ssh-port "$SSH_PORT"
+[ "$NO_DEPS" = "1" ] && set -- "$@" --no-deps
 
 info "正在调用内嵌重装脚本：sh $REINSTALL_SH $*"
 # 用 sh 调用，让重装脚本自己处理没装 bash 的情况（Alpine 下它会自动 apk add bash 再重进）
@@ -6527,6 +6551,7 @@ fi
 echo ""
 echo "========== 已设置重装 =========="
 echo "目标系统：$OS $VER"
+if [ "$NO_DEPS" = "1" ]; then echo "基本依赖：不安装"; else echo "基本依赖：重装后自动安装（curl/wget/git/vim 等）"; fi
 echo "重装脚本已设置好下次启动项。接下来："
 echo "  1) 重启机器：reboot"
 echo "  2) 重启后自动开始安装，约几分钟到十几分钟。"
