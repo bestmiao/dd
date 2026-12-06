@@ -234,7 +234,7 @@ confirm() {
         echo "已用 --yes 跳过确认。"
         return 0
     fi
-    if ! _ans=$(ask "确认重装请输入 Y（其他输入取消）: " ""); then
+    if ! _ans=$(ask "确认重装请输入 y（其他输入取消）: " "y"); then
         die "已取消。"
     fi
     case "$_ans" in

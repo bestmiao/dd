@@ -105,6 +105,12 @@ run_case "T31 confirm EOF aborts" nonzero "已取消" env DD_FAKE_EUID=0 sh "$SC
 run_pipe "T32 confirm 'Y' proceeds" 0 "FAKE-UPSTREAM ARGS: debian 13" "Y\n" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13
 run_pipe "T33 confirm 'YES' proceeds" 0 "FAKE-UPSTREAM ARGS: debian 13" "YES\n" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13
 run_pipe "T34 confirm 'y' proceeds" 0 "FAKE-UPSTREAM ARGS: debian 13" "y\n" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13
+run_pipe "T35 confirm empty (Enter) proceeds" 0 "FAKE-UPSTREAM ARGS: debian 13" "\n" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13
+if grep -q '确认重装请输入 y（其他输入取消）' "$SCRIPT"; then
+    ok "T36 confirm prompt shows lowercase y default"
+else
+    bad "T36 confirm prompt shows lowercase y default"
+fi
 
 echo "=== full path with fake reinstall script ==="
 run_case "T40 --yes runs fake reinstall" 0 "FAKE-UPSTREAM ARGS: debian 13" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes
