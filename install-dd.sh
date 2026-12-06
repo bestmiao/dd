@@ -223,10 +223,13 @@ confirm() {
         echo "已用 --yes 跳过确认。"
         return 0
     fi
-    if ! _ans=$(ask "确认重装请输入 YES（其他输入取消）: " ""); then
+    if ! _ans=$(ask "确认重装请输入 Y（其他输入取消）: " ""); then
         die "已取消。"
     fi
-    [ "$_ans" = "YES" ] || die "已取消。"
+    case "$_ans" in
+        [Yy]|[Yy][Ee][Ss]) ;;
+        *) die "已取消。" ;;
+    esac
 }
 
 # 把内嵌的上游重装脚本写到 $WORKDIR/reinstall.sh 并校验。
