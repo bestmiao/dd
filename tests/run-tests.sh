@@ -304,6 +304,42 @@ if grep -q 'rm -f /os/etc/ssh/ssh_host_\*' "$SCRIPT_DIR/conf/trans.sh" && grep -
 else
     bad "T81 trans.sh Alpine regenerates SSH host keys in target"
 fi
+# Debian preseed: no blank line or comment-only line inside the three
+# multi-line command values (preseed/early_command, partman/early_command,
+# preseed/late_command). debconf-set-selections joins a multi-line value only
+# while each line ends with backslash; a blank line stops the join and the
+# REST OF THE VALUE IS DISCARDED (this silently dropped the late_command
+# chpasswd fix and left the installed Debian 13 root password unusable).
+# A blank/comment line inside any of these values must fail this test.
+if awk '/^d-i (preseed\/early_command|partman\/early_command|preseed\/late_command) string/ { in_value=1; next } in_value { if ($0 ~ /^[[:space:]]*$/) { bad++; next } if ($0 ~ /^[[:space:]]*#/) { bad++; next } if ($0 !~ /\\$/) { in_value=0 } } END { exit (bad > 0) }' "$SCRIPT_DIR/conf/debian.cfg"; then
+    ok "T82 debian.cfg no blank/comment line inside early/late_command values"
+else
+    bad "T82 debian.cfg no blank/comment line inside early/late_command values"
+fi
+# Debian preseed: debconf stores the FULL early/late_command values.
+# The joined late_command must contain chpasswd (sets the target root
+# password) and the joined early_command must contain the password/shadow
+# setup. Prefer the real debconf-set-selections -v output when available;
+# otherwise simulate debconf's line-joining (join while lines end with \).
+_dss_ok=0
+if command -v debconf-set-selections >/dev/null 2>&1; then
+    _dss_out=$(debconf-set-selections -v "$SCRIPT_DIR/conf/debian.cfg" 2>&1 || true)
+    if printf '%s' "$_dss_out" | grep "Trying to set 'preseed/late_command'" | grep -q chpasswd && \
+       printf '%s' "$_dss_out" | grep "Trying to set 'preseed/early_command'" | grep -q '/etc/shadow'; then
+        _dss_ok=1
+    fi
+fi
+if [ "$_dss_ok" = 1 ]; then
+    ok "T83 debconf stores full early/late_command (chpasswd + shadow setup present)"
+else
+    _late=$(awk '/^d-i preseed\/late_command string/ { in_value=1; sub(/^d-i [^ ]+ string /, ""); sub(/\\$/, ""); printf "%s", $0; next } in_value { if (/\\$/) { sub(/\\$/, ""); printf "%s", $0 } else { printf "%s", $0; in_value=0 } }' "$SCRIPT_DIR/conf/debian.cfg")
+    _early=$(awk '/^d-i preseed\/early_command string/ { in_value=1; sub(/^d-i [^ ]+ string /, ""); sub(/\\$/, ""); printf "%s", $0; next } in_value { if (/\\$/) { sub(/\\$/, ""); printf "%s", $0 } else { printf "%s", $0; in_value=0 } }' "$SCRIPT_DIR/conf/debian.cfg")
+    if printf '%s' "$_late" | grep -q chpasswd && printf '%s' "$_early" | grep -q '/etc/shadow'; then
+        ok "T83 debconf stores full early/late_command (chpasswd + shadow setup present)"
+    else
+        bad "T83 debconf stores full early/late_command (chpasswd + shadow setup present)"
+    fi
+fi
 
 # 清理测试产生的 wrapper 工作目录（下次运行会重建）
 rm -rf /root/.dd
