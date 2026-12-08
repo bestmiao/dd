@@ -190,7 +190,7 @@ menu_version() {
 }
 
 menu_deps() {
-    if ! _ans=$(ask "重装后安装基本依赖（curl/wget/git/vim 等）？[Y/n]: " "Y"); then
+    if ! _ans=$(ask "重装后安装基本依赖（curl/wget/git/vim 等）？[y/n]: " "y"); then
         die "输入结束，已取消。"
     fi
     case "$_ans" in
@@ -1834,8 +1834,8 @@ Continue?
 由于没有 Debian Freexian ELTS 国内安装源，安装时间可能会比较长。
 继续安装?
 "
-            read -r -p '[y/N]: '
-            if ! [[ "$REPLY" = [Yy] ]]; then
+            read -r -p '[y/n]: '
+            if [[ -n "$REPLY" && ! "$REPLY" = [Yy] ]]; then
                 exit
             fi
         fi
@@ -2153,8 +2153,8 @@ Continue?
                 warn "
 The current machine is $basearch, but it seems the ISO is for $iso_arch. Continue?
 当前机器是 $basearch，但 ISO 似乎是 $iso_arch。继续安装?"
-                read -r -p '[y/N]: '
-                if ! [[ "$REPLY" = [Yy] ]]; then
+                read -r -p '[y/n]: '
+                if [[ -n "$REPLY" && ! "$REPLY" = [Yy] ]]; then
                     exit
                 fi
             fi
@@ -2196,8 +2196,8 @@ The current machine uses EFI boot, but the DD image seems not an EFI image.
 Continue with DD?
 当前机器使用 EFI 引导，但 DD 镜像可能不是 EFI 镜像。
 继续 DD?'
-                read -r -p '[y/N]: '
-                if [[ "$REPLY" = [Yy] ]]; then
+                read -r -p '[y/n]: '
+                if [[ -z "$REPLY" || "$REPLY" = [Yy] ]]; then
                     set_osvar confirmed_no_efi 1
                 else
                     exit
