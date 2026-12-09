@@ -3990,7 +3990,11 @@ build_nextos_cmdline() {
         # 如果要设置位数: video=800x600-16
         nextos_cmdline="lowmem/low=1 auto=true priority=critical"
         # nextos_cmdline+=" vga=788 video=800x600"
-        nextos_cmdline+=" url=$nextos_ks"
+        # preseed 不再用 url= 开机联网拉取：debian.cfg 已在 mod_initrd()
+        # 里嵌进 initrd 当 /preseed.cfg，安装器启动时自动加载（官方文档
+        # 附录 B.2.1；initrd 里的先加载，cmdline 的后加载可覆盖）。
+        # 这样开机时没有 preseed 拉取步骤，也就不可能因为拉取失败
+        # （如 raw.githubusercontent.com 503）卡在安装器主菜单。
         nextos_cmdline+=" mirror/http/hostname=${nextos_udeb_mirror%/*}"
         nextos_cmdline+=" mirror/http/directory=/${nextos_udeb_mirror##*/}"
         nextos_cmdline+=" base-installer/kernel/image=$nextos_kernel"
@@ -4818,6 +4822,36 @@ EOF
 EOF
 }
 
+# 校验 preseed 文件内容：非空、以 #_preseed_V1 开头、包含关键 d-i 项，
+# 且多行命令值（early/late_command）里没有空行或注释行（debconf 按行
+# 连接，空行会截断后面的值）。失败打印中文原因并返回 1。
+check_preseed_file() {
+    local file=$1
+    [ -s "$file" ] || { echo "preseed 文件为空或不存在：$file" >&2; return 1; }
+    head -n 1 "$file" | grep -q '^#_preseed_V1' || { echo "preseed 文件格式不对（缺少 #_preseed_V1 标记）：$file" >&2; return 1; }
+    grep -q '^d-i debian-installer/locale string' "$file" || { echo "preseed 文件缺少 debian-installer/locale：$file" >&2; return 1; }
+    grep -q '^d-i finish-install/reboot_in_progress note$' "$file" || { echo "preseed 文件缺少自动重启项 finish-install/reboot_in_progress：$file" >&2; return 1; }
+    awk '/^d-i (preseed\/early_command|partman\/early_command|preseed\/late_command) string/ { in_value=1; next } in_value { if ($0 ~ /^[[:space:]]*$/) { bad++; next } if ($0 ~ /^[[:space:]]*#/) { bad++; next } if ($0 !~ /\\$/) { in_value=0 } } END { exit (bad > 0) }' "$file" || { echo "preseed 文件的多行命令值里有空行或注释行，会被 debconf 截断：$file" >&2; return 1; }
+    return 0
+}
+
+# 把校验通过的 preseed 文件放进 initrd 根目录当 /preseed.cfg。
+# Debian 安装器启动时会自动加载 initrd 根目录的 /preseed.cfg（官方文档
+# 附录 B.2.1），不需要开机时再联网拉取，也就不怕拉取失败卡在主菜单。
+# 如果 initrd 里已经有一个 /preseed.cfg（kali 自带），追加到它后面：
+# debconf 按顺序加载，后面的值覆盖前面的，和以前“先读 kali 内置、
+# 再拉 url”的生效顺序一致，kali 自有的键也不会丢。
+embed_preseed_file() {
+    local initrd_dir=$1 preseed_file=$2
+    if [ -f "$initrd_dir/preseed.cfg" ]; then
+        # 保证原文件以换行结尾再追加，避免两行粘在一起
+        [ -n "$(tail -c 1 "$initrd_dir/preseed.cfg")" ] && printf '\n' >>"$initrd_dir/preseed.cfg"
+        cat "$preseed_file" >>"$initrd_dir/preseed.cfg"
+    else
+        cp "$preseed_file" "$initrd_dir/preseed.cfg"
+    fi
+}
+
 mod_initrd() {
     info "mod $nextos_distro initrd"
     install_pkg gzip cpio
@@ -4852,6 +4886,22 @@ This script is outdated, please download reinstall.sh again.
 
     curl -Lo $initrd_dir/initrd-network.sh $confhome/initrd-network.sh
     chmod a+x $initrd_dir/trans.sh $initrd_dir/initrd-network.sh
+
+    # Debian 系：preseed 不再开机联网拉取 —— 在这里（网络已知可用时）
+    # 下载 conf/debian.cfg，校验通过后嵌进 initrd 当 /preseed.cfg。
+    # 下载或校验失败直接退出，绝不在没有可用 preseed 的情况下写引导
+    # 项、重启进一个会卡在主菜单的安装器（2026-12-08 的事故就是开机
+    # 那一下拉 preseed 失败，安装器不重试、直接退回主菜单）。
+    if is_distro_like_debian $nextos_distro; then
+        preseed_tmp=$tmp/preseed.cfg
+        if ! curl -fsSL --retry 3 --retry-delay 5 -o "$preseed_tmp" "$confhome/debian.cfg"; then
+            error_and_exit "下载 preseed 文件失败：$confhome/debian.cfg，请检查网络后重试（未写引导项，未重启）。"
+        fi
+        if ! check_preseed_file "$preseed_tmp"; then
+            error_and_exit "preseed 文件校验失败：$confhome/debian.cfg（未写引导项，未重启）。"
+        fi
+        embed_preseed_file "$initrd_dir" "$preseed_tmp"
+    fi
 
     # security 源也改用南京大学镜像
     insert_into_file $initrd_dir/trans.sh after 'Modify Ubuntu' <<'EOF'
@@ -6314,6 +6364,18 @@ dry_run() {
         echo "镜像地址可达：OK"
     else
         die "镜像地址不可达：$_u"
+    fi
+    # Debian：preseed 文件开机不再联网拉取（已嵌进 initrd），但重装脚本
+    # 仍要在运行当时从这里下载一次；先确认它可达，否则直接报错退出，
+    # 不要等到写了引导项、重启后才发现。地址须与内嵌脚本里的 confhome
+    # 保持一致（conf/debian.cfg）。
+    if [ "$OS" = "debian" ]; then
+        _p="https://raw.githubusercontent.com/bestmiao/dd/main/conf/debian.cfg"
+        if http_ok "$_p"; then
+            echo "preseed 地址可达：OK"
+        else
+            die "preseed 地址不可达：$_p（安装器开机要用的 preseed 文件拉不到，请检查网络后重试）"
+        fi
     fi
     echo "检查通过：参数有效，镜像可达，内嵌脚本已内置。"
 }

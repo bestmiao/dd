@@ -475,6 +475,92 @@ fi
 unset -f chroot
 rm -rf "$_sim"
 
+echo "=== Debian preseed embedded in initrd (no boot-time fetch) ==="
+# T91: Debian cmdline 不再带 preseed 的 url=（开机不再联网拉 preseed，
+# 也就没有“拉取失败 → 卡主菜单”这条路）。
+if grep -q 'url=\$nextos_ks' "$SCRIPT"; then
+    bad "T91 Debian cmdline has no preseed url="
+else
+    ok "T91 Debian cmdline has no preseed url="
+fi
+# T92: mod_initrd 里对 debian 系下载、校验并嵌入 preseed。
+if grep -q 'curl -fsSL --retry 3 --retry-delay 5 -o "$preseed_tmp" "$confhome/debian.cfg"' "$SCRIPT" && \
+   grep -q 'check_preseed_file "$preseed_tmp"' "$SCRIPT" && \
+   grep -q 'embed_preseed_file "$initrd_dir" "$preseed_tmp"' "$SCRIPT"; then
+    ok "T92 mod_initrd downloads, validates and embeds debian.cfg as /preseed.cfg"
+else
+    bad "T92 mod_initrd downloads, validates and embeds debian.cfg as /preseed.cfg"
+fi
+# T93-T98: 从内嵌脚本里抽出 check_preseed_file / embed_preseed_file，
+# 直接跑功能测试（不联网、不真装）。
+_sim2=$(mktemp -d)
+for _fn in check_preseed_file embed_preseed_file; do
+    awk -v fn="$_fn() {" 'index($0, fn) == 1 { in_fn=1 } in_fn { print } in_fn && /^}$/ { exit }' "$SCRIPT" >> "$_sim2/funcs.sh"
+done
+# shellcheck disable=SC1091
+. "$_sim2/funcs.sh"
+if check_preseed_file "$SCRIPT_DIR/conf/debian.cfg" 2>/dev/null; then
+    ok "T93 check_preseed_file accepts real conf/debian.cfg"
+else
+    bad "T93 check_preseed_file accepts real conf/debian.cfg"
+fi
+: > "$_sim2/empty.cfg"
+if check_preseed_file "$_sim2/empty.cfg" 2>/dev/null; then
+    bad "T94 check_preseed_file rejects empty file"
+else
+    ok "T94 check_preseed_file rejects empty file"
+fi
+printf '%s\n' '#_preseed_V1' 'd-i debian-installer/locale string en_US.UTF-8' 'd-i finish-install/reboot_in_progress note' 'd-i preseed/late_command string echo hi \' ' ' '    echo bye' > "$_sim2/blank.cfg"
+if check_preseed_file "$_sim2/blank.cfg" 2>/dev/null; then
+    bad "T95 check_preseed_file rejects blank line inside late_command"
+else
+    ok "T95 check_preseed_file rejects blank line inside late_command"
+fi
+printf '%s\n' 'd-i debian-installer/locale string en_US.UTF-8' 'd-i finish-install/reboot_in_progress note' > "$_sim2/nomarker.cfg"
+if check_preseed_file "$_sim2/nomarker.cfg" 2>/dev/null; then
+    bad "T96 check_preseed_file rejects file without #_preseed_V1 marker"
+else
+    ok "T96 check_preseed_file rejects file without #_preseed_V1 marker"
+fi
+mkdir -p "$_sim2/initrd"
+embed_preseed_file "$_sim2/initrd" "$SCRIPT_DIR/conf/debian.cfg"
+if cmp -s "$_sim2/initrd/preseed.cfg" "$SCRIPT_DIR/conf/debian.cfg"; then
+    ok "T97 embed writes /preseed.cfg byte-identical to conf/debian.cfg"
+else
+    bad "T97 embed writes /preseed.cfg byte-identical to conf/debian.cfg"
+fi
+mkdir -p "$_sim2/initrd2"
+printf '%s\n' '# kali built-in preseed' 'd-i passwd/root-login boolean false' > "$_sim2/initrd2/preseed.cfg"
+embed_preseed_file "$_sim2/initrd2" "$SCRIPT_DIR/conf/debian.cfg"
+if grep -q '^d-i passwd/root-login boolean false$' "$_sim2/initrd2/preseed.cfg" && \
+   grep -q '^d-i debian-installer/locale string en_US.UTF-8$' "$_sim2/initrd2/preseed.cfg" && \
+   [ "$(grep -n '^d-i passwd/root-login boolean false$' "$_sim2/initrd2/preseed.cfg" | head -1 | cut -d: -f1)" -lt "$(grep -n '^d-i debian-installer/locale string en_US.UTF-8$' "$_sim2/initrd2/preseed.cfg" | head -1 | cut -d: -f1)" ]; then
+    ok "T98 embed appends after existing (kali) preseed.cfg, ours wins on conflicts"
+else
+    bad "T98 embed appends after existing (kali) preseed.cfg, ours wins on conflicts"
+fi
+rm -rf "$_sim2"
+# T99/T100: wrapper --dry-run 会先检查 preseed 地址（debian 查、alpine 不查）。
+_out=$(env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13 --dry-run 2>&1)
+if printf '%s' "$_out" | grep -q "preseed 地址可达"; then
+    ok "T99 dry-run debian checks preseed URL reachable"
+else
+    bad "T99 dry-run debian checks preseed URL reachable"
+    echo "  out: $(printf '%s' "$_out" | tail -3)"
+fi
+_out=$(env DD_FAKE_EUID=0 sh "$SCRIPT" alpine 3.25 --dry-run 2>&1)
+if printf '%s' "$_out" | grep -q "preseed"; then
+    bad "T100 dry-run alpine does not check preseed"
+else
+    ok "T100 dry-run alpine does not check preseed"
+fi
+# T101: wrapper 里写死的 preseed 地址须与内嵌脚本的 confhome 一致。
+if grep -q 'https://raw.githubusercontent.com/bestmiao/dd/main/conf/debian.cfg' "$SCRIPT" && grep -q '^confhome=https://raw.githubusercontent.com/bestmiao/dd/main/conf$' "$SCRIPT"; then
+    ok "T101 wrapper preseed URL matches embedded confhome"
+else
+    bad "T101 wrapper preseed URL matches embedded confhome"
+fi
+
 # 清理测试产生的 wrapper 工作目录（下次运行会重建）
 rm -rf /root/.dd
 
