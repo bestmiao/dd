@@ -382,6 +382,99 @@ else
     bad "T86 trans.sh Alpine auto-reboots after install (sync + reboot, hold=2 exits first)"
 fi
 
+echo "=== kernel upgrade to repo-latest (install time, before first boot) ==="
+# T87: Debian cloud image — modify_linux must explicitly --only-upgrade the
+# kernel metapackage AFTER installing it and BEFORE autoremove.
+# (chroot_apt_install only installs not-yet-installed packages, so a cloud
+# image that already ships linux-image-cloud-amd64 would otherwise keep its
+# baked, stale kernel.)
+_t87_ok=0
+if grep -q 'upgrade_kernel_debian "$os_dir" "$kernel_package"' "$SCRIPT_DIR/conf/trans.sh"; then
+    _i_install=$(awk 'index($0, "modify_linux() {") == 1 { in_fn=1 } in_fn && index($0, "chroot_apt_install $os_dir \"$kernel_package\"") { print NR; exit }' "$SCRIPT_DIR/conf/trans.sh" | head -1)
+    _i_upgrade=$(grep -n 'upgrade_kernel_debian "$os_dir" "$kernel_package"' "$SCRIPT_DIR/conf/trans.sh" | head -1 | cut -d: -f1)
+    _i_remove=$(awk 'index($0, "modify_linux() {") == 1 { in_fn=1 } in_fn && index($0, "chroot_apt_autoremove $os_dir") { print NR; exit }' "$SCRIPT_DIR/conf/trans.sh" | head -1)
+    if [ -n "$_i_install" ] && [ -n "$_i_upgrade" ] && [ -n "$_i_remove" ] && [ "$_i_install" -lt "$_i_upgrade" ] && [ "$_i_upgrade" -lt "$_i_remove" ]; then
+        _t87_ok=1
+    fi
+fi
+if [ "$_t87_ok" = 1 ]; then ok "T87 Debian cloud upgrades kernel metapackage (install -> upgrade -> autoremove)"; else bad "T87 Debian cloud upgrades kernel metapackage (install -> upgrade -> autoremove)"; fi
+# T87b: the upgrade reuses $kernel_package (cloud vs plain flavour follows
+# the --no-cloud-kernel choice, never hardcoded).
+if grep -q 'apt-get install -y --only-upgrade "$kernel_package"' "$SCRIPT_DIR/conf/trans.sh"; then
+    ok "T87b Debian kernel upgrade uses \$kernel_package (flavour follows choice)"
+else
+    bad "T87b Debian kernel upgrade uses \$kernel_package (flavour follows choice)"
+fi
+# T88: Alpine — install_alpine must upgrade linux-$kernel_flavor, and the
+# call must sit OUTSIDE the no_deps guard (kernel upgrade is not a base dep).
+if grep -q 'upgrade_kernel_alpine "$kernel_flavor"' "$SCRIPT_DIR/conf/trans.sh"; then
+    _fi_line=$(awk 'index($0, "install_alpine() {") == 1 { in_fn=1 } in_fn && index($0, "if [ \"${no_deps:-}\" != 1 ]; then") { inblock=1; next } inblock && $0 == "    fi" { print NR; exit }' "$SCRIPT_DIR/conf/trans.sh")
+    _call_line=$(grep -n 'upgrade_kernel_alpine "$kernel_flavor"' "$SCRIPT_DIR/conf/trans.sh" | head -1 | cut -d: -f1)
+    if [ -n "$_fi_line" ] && [ -n "$_call_line" ] && [ "$_call_line" -gt "$_fi_line" ]; then
+        ok "T88 Alpine kernel upgrade runs even with --no-deps (outside no_deps guard)"
+    else
+        bad "T88 Alpine kernel upgrade runs even with --no-deps (outside no_deps guard)"
+    fi
+else
+    bad "T88 Alpine kernel upgrade runs even with --no-deps (outside no_deps guard)"
+fi
+# T88b: the Alpine helper upgrades exactly linux-$kernel_flavor after apk update.
+if awk 'index($0, "upgrade_kernel_alpine() {") == 1 { in_fn=1 } in_fn && /^}$/ { exit } in_fn' "$SCRIPT_DIR/conf/trans.sh" | grep -q 'apk upgrade "linux-$kernel_flavor"'; then
+    _u_upd=$(awk 'index($0, "upgrade_kernel_alpine() {") == 1 { in_fn=1 } in_fn && /apk update/ { print NR; exit }' "$SCRIPT_DIR/conf/trans.sh" | head -1)
+    _u_upg=$(awk 'index($0, "upgrade_kernel_alpine() {") == 1 { in_fn=1 } in_fn && /apk upgrade/ { print NR; exit }' "$SCRIPT_DIR/conf/trans.sh" | head -1)
+    if [ -n "$_u_upd" ] && [ -n "$_u_upg" ] && [ "$_u_upd" -lt "$_u_upg" ]; then
+        ok "T88b Alpine helper runs apk update then apk upgrade linux-\$kernel_flavor"
+    else
+        bad "T88b Alpine helper runs apk update then apk upgrade linux-\$kernel_flavor"
+    fi
+else
+    bad "T88b Alpine helper runs apk update then apk upgrade linux-\$kernel_flavor"
+fi
+# T89/T90: functional simulation with a fake chroot — extract the two helpers
+# (plus chroot_apt_update) from trans.sh, stub `chroot`, and check the exact
+# commands and their order for both flavours. No network, no real install.
+_sim=$(mktemp -d)
+for _fn in chroot_apt_update upgrade_kernel_debian upgrade_kernel_alpine; do
+    awk -v fn="$_fn() {" 'index($0, fn) == 1 { in_fn=1 } in_fn { print } in_fn && /^}$/ { exit }' "$SCRIPT_DIR/conf/trans.sh" >> "$_sim/funcs.sh"
+done
+mkdir -p "$_sim/root/etc/apt/sources.list.d"
+printf 'deb http://deb.debian.org/debian trixie main\n' > "$_sim/root/etc/apt/sources.list"
+chroot() { printf 'CHROOT: %s\n' "$*" >> "$_sim/log"; }
+# shellcheck disable=SC1091
+. "$_sim/funcs.sh"
+: > "$_sim/log"
+upgrade_kernel_debian "$_sim/root" "linux-image-cloud-amd64"
+if grep -q 'apt-get update' "$_sim/log" && grep -q 'apt-get install -y --only-upgrade linux-image-cloud-amd64' "$_sim/log"; then
+    ok "T89 Debian sim: cloud flavour upgrades linux-image-cloud-amd64"
+else
+    bad "T89 Debian sim: cloud flavour upgrades linux-image-cloud-amd64"
+fi
+: > "$_sim/log"
+upgrade_kernel_debian "$_sim/root" "linux-image-amd64"
+if grep -q 'apt-get install -y --only-upgrade linux-image-amd64' "$_sim/log" && ! grep -q 'cloud' "$_sim/log"; then
+    ok "T89b Debian sim: plain flavour upgrades linux-image-amd64 (no cloud mix-up)"
+else
+    bad "T89b Debian sim: plain flavour upgrades linux-image-amd64 (no cloud mix-up)"
+fi
+: > "$_sim/log"
+upgrade_kernel_alpine "virt"
+_upd=$(grep -n 'apk update' "$_sim/log" | head -1 | cut -d: -f1)
+_upg=$(grep -n 'apk upgrade linux-virt' "$_sim/log" | head -1 | cut -d: -f1)
+if [ -n "$_upd" ] && [ -n "$_upg" ] && [ "$_upd" -lt "$_upg" ]; then
+    ok "T90 Alpine sim: virt flavour runs apk update then apk upgrade linux-virt"
+else
+    bad "T90 Alpine sim: virt flavour runs apk update then apk upgrade linux-virt"
+fi
+: > "$_sim/log"
+upgrade_kernel_alpine "lts"
+if grep -q 'apk upgrade linux-lts' "$_sim/log" && ! grep -q 'linux-virt' "$_sim/log"; then
+    ok "T90b Alpine sim: lts flavour upgrades linux-lts (no virt mix-up)"
+else
+    bad "T90b Alpine sim: lts flavour upgrades linux-lts (no virt mix-up)"
+fi
+unset -f chroot
+rm -rf "$_sim"
+
 # 清理测试产生的 wrapper 工作目录（下次运行会重建）
 rm -rf /root/.dd
 

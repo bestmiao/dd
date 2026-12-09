@@ -1644,6 +1644,17 @@ EOF
     done
 }
 
+# 把内核升到本版仓库最新（只升内核包，不做全系统升级）
+# setup-disk 装内核时用的 live 环境索引随 netboot 文件发布才更新，可能落后于仓库；
+# 这里在目标系统里先 apk update 再只升内核包，已是最新时是空操作。
+# 失败只警告，不中断安装。
+upgrade_kernel_alpine() {
+    local kernel_flavor=$1
+
+    chroot /os apk update || true
+    chroot /os apk upgrade "linux-$kernel_flavor" || echo "warning: kernel upgrade failed"
+}
+
 install_alpine() {
     info "install alpine"
 
@@ -1807,6 +1818,9 @@ install_alpine() {
         chroot /os apk update || true
         chroot /os apk add curl wget git vim htop unzip jq socat ca-certificates gnupg openssl iproute2 iptables bind-tools lsof sudo || echo "warning: base deps install failed"
     fi
+
+    # 升内核到本版仓库最新（只升内核包；--no-deps 时也做，不属于基本依赖）
+    upgrade_kernel_alpine "$kernel_flavor"
 
     # 设置 SSH + 密码（必须显式做，不能依赖 setup-disk 的 lbu 覆盖：
     # setup-disk 只装 live 的 world，未必包含 openssh，也不启用 sshd，
@@ -4247,6 +4261,9 @@ EOF
         # 该方法包含了 apt-mark manual
         chroot_apt_install $os_dir "$kernel_package"
 
+        # 升内核到本版仓库最新（只升内核包；cloud 镜像 baked 的旧内核靠这一步升上来）
+        upgrade_kernel_debian "$os_dir" "$kernel_package"
+
         # 使用 autoremove 删除非最佳内核
         chroot_apt_autoremove $os_dir
 
@@ -5293,6 +5310,18 @@ chroot_apt_autoremove() {
     change_confs change
     DEBIAN_FRONTEND=noninteractive chroot $os_dir apt-get autoremove --purge -y
     change_confs restore
+}
+
+# 把内核升到本版仓库最新（只升内核包，不做全系统升级）
+# chroot_apt_install 只装未装的包：云镜像自带 linux-image-cloud-amd64 时只打 manual 标记，
+# 不会把镜像里 baked 的旧内核升到仓库最新；这里显式 --only-upgrade 一次。
+# 失败只警告，不中断安装（旧内核也能开机，下次 apt upgrade 再升）。
+upgrade_kernel_debian() {
+    local os_dir=$1
+    local kernel_package=$2
+
+    chroot_apt_update "$os_dir"
+    DEBIAN_FRONTEND=noninteractive chroot "$os_dir" apt-get install -y --only-upgrade "$kernel_package" || echo "warning: kernel upgrade failed"
 }
 
 del_default_user() {
